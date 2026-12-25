@@ -3,6 +3,7 @@ import "dotenv/config";
 import express from "express";
 import fs2 from "node:fs";
 import path2 from "node:path";
+import { fileURLToPath } from "node:url";
 
 // server/routes.ts
 import { Router } from "express";
@@ -2863,12 +2864,25 @@ apiRouter.post("/admin/database/sync", superAdminOnly, async (_req, res) => {
 });
 
 // server.ts
+var SERVER_DIR = path2.dirname(fileURLToPath(import.meta.url));
+function resolveDistDir() {
+  const candidates = [
+    path2.resolve(SERVER_DIR, "dist"),
+    path2.resolve(process.cwd(), "dist")
+  ];
+  for (const dir of candidates) {
+    if (fs2.existsSync(path2.join(dir, "index.html"))) {
+      return dir;
+    }
+  }
+  return candidates[0];
+}
 async function startServer() {
   const app = express();
   const PORT = Number(process.env["PORT"] || 3e3);
   const runningCompiledServer = process.argv.some((arg) => arg.endsWith("server.js"));
   const isDevLifecycle = process.env["npm_lifecycle_event"] === "dev";
-  const distDir = path2.resolve(process.cwd(), "dist");
+  const distDir = resolveDistDir();
   const distIndex = path2.join(distDir, "index.html");
   const useProdStatic = process.env["NODE_ENV"] === "production" || runningCompiledServer || !isDevLifecycle && process.env["NODE_ENV"] !== "development" && fs2.existsSync(distIndex);
   app.set("trust proxy", 1);
@@ -2945,7 +2959,7 @@ async function startServer() {
   }
   app.listen(PORT, "0.0.0.0", () => {
     console.log(
-      `Dermaga Link server (${useProdStatic ? "production" : "development"}) berjalan di http://localhost:${PORT}`
+      `Dermaga Link server (${useProdStatic ? "production" : "development"}) berjalan di http://localhost:${PORT} (dist: ${distDir})`
     );
   });
 }

@@ -2,14 +2,30 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { apiRouter } from './server/routes.ts';
+
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveDistDir(): string {
+  const candidates = [
+    path.resolve(SERVER_DIR, 'dist'),
+    path.resolve(process.cwd(), 'dist'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return candidates[0];
+}
 
 async function startServer() {
   const app = express();
   const PORT = Number(process.env['PORT'] || 3000);
   const runningCompiledServer = process.argv.some((arg) => arg.endsWith('server.js'));
   const isDevLifecycle = process.env['npm_lifecycle_event'] === 'dev';
-  const distDir = path.resolve(process.cwd(), 'dist');
+  const distDir = resolveDistDir();
   const distIndex = path.join(distDir, 'index.html');
 
   // Serve built static frontend in production, when running compiled server.js,
@@ -116,7 +132,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `Dermaga Link server (${useProdStatic ? 'production' : 'development'}) berjalan di http://localhost:${PORT}`,
+      `Dermaga Link server (${useProdStatic ? 'production' : 'development'}) berjalan di http://localhost:${PORT} (dist: ${distDir})`,
     );
   });
 }

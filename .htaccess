@@ -1,7 +1,5 @@
 # Root Apache / LiteSpeed config for Hostinger Shared/Web Hosting Git deployment.
-# When the GitHub repository is deployed directly into public_html/ without Node.js,
-# this transparently serves the pre-built production app inside dist/ instead of
-# exposing the raw Vite source index.html (/src/main.tsx).
+# Works for both primary domains and addon domains/subdomains when deployed into public_html.
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
@@ -11,21 +9,16 @@
   # Keep API requests untouched
   RewriteRule ^api/ - [L]
 
-  # Already rewritten into dist/
+  # Avoid rewriting requests already pointing into dist/
   RewriteRule ^dist/ - [L]
 
-  # Serve built index at root when repository is deployed directly into public_html/
-  RewriteCond %{DOCUMENT_ROOT}/dist/index.html -f
+  # Transparently serve dist/index.html at root
   RewriteRule ^$ dist/index.html [L]
 
-  # Serve built static files from dist/ if they exist
-  RewriteCond %{DOCUMENT_ROOT}/dist/$1 -f [OR]
-  RewriteCond %{DOCUMENT_ROOT}/dist/$1 -d
+  # Serve existing files inside dist/ (assets, icons, sw.js, manifest.webmanifest, etc.)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^(.+)$ dist/$1 [L]
-
-  # Fallback all SPA client routes to dist/index.html
-  RewriteCond %{DOCUMENT_ROOT}/dist/index.html -f
-  RewriteRule ^ dist/index.html [L]
 </IfModule>
 
 <IfModule mod_mime.c>
