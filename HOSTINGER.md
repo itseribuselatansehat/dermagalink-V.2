@@ -7,7 +7,7 @@ Repositori ini sudah disiapkan agar dapat langsung tampil baik di **Hostinger No
 1. Sinkronkan proyek ini ke GitHub.
 2. Di hPanel Hostinger, pilih **Node.js Web App** → hubungkan repositori GitHub.
 3. Gunakan pengaturan berikut:
-   - **Node.js version**: `20` atau `22`
+   - **Node.js version**: `22` (disarankan) atau `20.19+`
    - **Build command**: `npm run build`
    - **Start command**: `npm start`
    - **Entry file** (jika diminta): `server.js`
