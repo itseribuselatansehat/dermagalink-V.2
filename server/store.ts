@@ -2123,3 +2123,317 @@ export async function getAdminStats() {
     recentApps: [...enrichedApps].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5),
   };
 }
+
+// -----------------------------------------------------------------------------
+// Supabase Database Settings, Diagnostics, Export & Sync
+// -----------------------------------------------------------------------------
+
+const SUPABASE_TABLES: Array<{ name: string; label: string }> = [
+  { name: 'profiles', label: 'Profil & Peran Pengguna' },
+  { name: 'categories', label: 'Kategori Utama' },
+  { name: 'subcategories', label: 'Sub Kategori / Unit' },
+  { name: 'applications', label: 'Daftar Link Aplikasi' },
+  { name: 'favorites', label: 'Link Favorit Pengguna' },
+  { name: 'announcements', label: 'Pengumuman Instansi' },
+  { name: 'access_logs', label: 'Riwayat Akses' },
+  { name: 'app_settings', label: 'Pengaturan Portal' },
+];
+
+function getProjectHostSafe(): string | null {
+  if (!SUPABASE_URL) return null;
+  try {
+    return new URL(SUPABASE_URL).host;
+  } catch {
+    return null;
+  }
+}
+
+function sqlLiteral(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return 'NULL';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '0';
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+export async function getDatabaseStatus() {
+  const checkedAt = nowIso();
+  const hasUrl = Boolean(SUPABASE_URL);
+  const hasAnonKey = Boolean(process.env['SUPABASE_ANON_KEY']?.trim());
+  const hasServiceRoleKey = Boolean(SUPABASE_SERVICE_ROLE_KEY);
+  const localStoreExists = fs.existsSync(STORE_FILE);
+  const localStoreSizeBytes = localStoreExists ? fs.statSync(STORE_FILE).size : 0;
+  const store = ensureLoaded();
+
+  if (supabaseAdmin) {
+    const start = Date.now();
+    const tables = await Promise.all(
+      SUPABASE_TABLES.map(async (t) => {
+        try {
+          const { count, error } = await supabaseAdmin!
+            .from(t.name)
+            .select('*', { count: 'exact', head: true });
+          if (error) {
+            return {
+              name: t.name,
+              label: t.label,
+              count: null,
+              exists: false,
+              error: error.message,
+            };
+          }
+          return {
+            name: t.name,
+            label: t.label,
+            count: count ?? 0,
+            exists: true,
+          };
+        } catch (err) {
+          return {
+            name: t.name,
+            label: t.label,
+            count: null,
+            exists: false,
+            error: err instanceof Error ? err.message : 'Gagal mengakses tabel.',
+          };
+        }
+      }),
+    );
+    const latencyMs = Date.now() - start;
+    const readyCount = tables.filter((t) => t.exists).length;
+    const schemaReady = readyCount === SUPABASE_TABLES.length;
+    const connected = readyCount > 0 || tables.every((t) => !/fetch failed|ENOTFOUND|ECONNREFUSED|Invalid API key/i.test(t.error ?? ''));
+
+    return {
+      mode: 'supabase' as const,
+      supabaseConfigured: true,
+      projectHost: getProjectHostSafe(),
+      envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey },
+      connected,
+      latencyMs,
+      checkedAt,
+      localStorePath: 'data/dermaga-store.json',
+      localStoreExists,
+      localStoreSizeBytes,
+      appliedMigrations: store.applied_migrations ?? [],
+      tables,
+      schemaReady,
+      message: !connected
+        ? 'Koneksi ke Supabase gagal. Periksa kembali SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY di Environment Variables.'
+        : schemaReady
+          ? `Terhubung ke Supabase PostgreSQL (${latencyMs} ms). Seluruh ${SUPABASE_TABLES.length} tabel siap digunakan.`
+          : `Terhubung ke Supabase (${latencyMs} ms), namun baru ${readyCount}/${SUPABASE_TABLES.length} tabel tersedia. Jalankan skrip schema.sql di Supabase SQL Editor.`,
+    };
+  }
+
+  const localCounts: Record<string, number> = {
+    profiles: store.profiles.length,
+    categories: store.categories.length,
+    subcategories: (store.subcategories ?? []).length,
+    applications: store.applications.length,
+    favorites: store.favorites.length,
+    announcements: store.announcements.length,
+    access_logs: store.access_logs.length,
+    app_settings: 1,
+  };
+
+  return {
+    mode: 'local' as const,
+    supabaseConfigured: false,
+    projectHost: getProjectHostSafe(),
+    envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey },
+    connected: true,
+    latencyMs: 0,
+    checkedAt,
+    localStorePath: 'data/dermaga-store.json',
+    localStoreExists,
+    localStoreSizeBytes,
+    appliedMigrations: store.applied_migrations ?? [],
+    tables: SUPABASE_TABLES.map((t) => ({
+      name: t.name,
+      label: t.label,
+      count: localCounts[t.name] ?? 0,
+      exists: true,
+    })),
+    schemaReady: true,
+    message:
+      hasUrl || hasServiceRoleKey
+        ? 'Konfigurasi Supabase belum lengkap. Pastikan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY keduanya telah diisi lalu muat ulang server.'
+        : 'Berjalan dalam mode penyimpanan lokal persisten (data/dermaga-store.json). Tambahkan variabel Supabase di Secrets untuk beralih ke PostgreSQL.',
+  };
+}
+
+export function readSupabaseSqlFile(kind: 'schema' | 'seed'): { filename: string; content: string } {
+  const safeMap = {
+    schema: 'schema.sql',
+    seed: 'seed.sql',
+  } as const;
+  const filename = safeMap[kind];
+  const fullPath = path.resolve(process.cwd(), 'supabase', filename);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`Berkas ${filename} tidak ditemukan.`);
+  }
+  return {
+    filename,
+    content: fs.readFileSync(fullPath, 'utf8'),
+  };
+}
+
+export async function buildPortalBackupJson() {
+  const [{ categories, subcategories, applications, announcements }, settings] = await Promise.all([
+    readAllDataRaw(),
+    getSettings(),
+  ]);
+  return {
+    exported_at: nowIso(),
+    source_mode: supabaseAdmin ? 'supabase' : 'local',
+    portal: settings.portal_name,
+    app_settings: settings,
+    categories,
+    subcategories,
+    applications,
+    announcements,
+  };
+}
+
+export async function buildPortalExportSql(): Promise<string> {
+  const backup = await buildPortalBackupJson();
+  const lines: string[] = [
+    '-- =============================================================================',
+    '-- DERMAGA LINK — Ekspor Data Portal Saat Ini (Idempotent PostgreSQL SQL)',
+    `-- Dibuat pada: ${backup.exported_at}`,
+    `-- Sumber data: ${backup.source_mode === 'supabase' ? 'Supabase PostgreSQL' : 'Penyimpanan Lokal JSON'}`,
+    '-- Catatan: Jalankan schema.sql terlebih dahulu sebelum menjalankan skrip ini.',
+    '-- =============================================================================',
+    '',
+    'begin;',
+    '',
+    '-- 1. Pengaturan Portal',
+    `insert into public.app_settings (id, portal_name, tagline, institution_name, institution_address, contact_email, contact_phone) values (1, ${sqlLiteral(backup.app_settings.portal_name)}, ${sqlLiteral(backup.app_settings.tagline)}, ${sqlLiteral(backup.app_settings.institution_name)}, ${sqlLiteral(backup.app_settings.institution_address)}, ${sqlLiteral(backup.app_settings.contact_email)}, ${sqlLiteral(backup.app_settings.contact_phone)})`,
+    'on conflict (id) do update set portal_name = excluded.portal_name, tagline = excluded.tagline, institution_name = excluded.institution_name, institution_address = excluded.institution_address, contact_email = excluded.contact_email, contact_phone = excluded.contact_phone;',
+    '',
+    '-- 2. Kategori Utama',
+  ];
+
+  for (const c of backup.categories) {
+    lines.push(
+      `insert into public.categories (id, name, slug, description, icon, color, sort_order, is_active) values (${sqlLiteral(c.id)}, ${sqlLiteral(c.name)}, ${sqlLiteral(c.slug)}, ${sqlLiteral(c.description)}, ${sqlLiteral(c.icon)}, ${sqlLiteral(c.color)}, ${sqlLiteral(c.sort_order)}, ${sqlLiteral(c.is_active)}) on conflict (id) do update set name = excluded.name, slug = excluded.slug, description = excluded.description, icon = excluded.icon, color = excluded.color, sort_order = excluded.sort_order, is_active = excluded.is_active;`,
+    );
+  }
+
+  lines.push('', '-- 3. Sub Kategori / Unit');
+  for (const s of backup.subcategories) {
+    lines.push(
+      `insert into public.subcategories (id, category_id, name, slug, description, sort_order, is_active) values (${sqlLiteral(s.id)}, ${sqlLiteral(s.category_id)}, ${sqlLiteral(s.name)}, ${sqlLiteral(s.slug)}, ${sqlLiteral(s.description)}, ${sqlLiteral(s.sort_order)}, ${sqlLiteral(s.is_active)}) on conflict (id) do update set category_id = excluded.category_id, name = excluded.name, slug = excluded.slug, description = excluded.description, sort_order = excluded.sort_order, is_active = excluded.is_active;`,
+    );
+  }
+
+  lines.push('', '-- 4. Daftar Link Aplikasi');
+  for (const a of backup.applications) {
+    lines.push(
+      `insert into public.applications (id, category_id, subcategory_id, name, description, url, icon, image_url, is_active, sort_order) values (${sqlLiteral(a.id)}, ${sqlLiteral(a.category_id)}, ${sqlLiteral(a.subcategory_id ?? null)}, ${sqlLiteral(a.name)}, ${sqlLiteral(a.description)}, ${sqlLiteral(a.url)}, ${sqlLiteral(a.icon)}, ${sqlLiteral(a.image_url)}, ${sqlLiteral(a.is_active)}, ${sqlLiteral(a.sort_order)}) on conflict (id) do update set category_id = excluded.category_id, subcategory_id = excluded.subcategory_id, name = excluded.name, description = excluded.description, url = excluded.url, icon = excluded.icon, image_url = excluded.image_url, is_active = excluded.is_active, sort_order = excluded.sort_order;`,
+    );
+  }
+
+  lines.push('', '-- 5. Pengumuman');
+  for (const n of backup.announcements) {
+    lines.push(
+      `insert into public.announcements (id, title, content, priority, is_published, published_at) values (${sqlLiteral(n.id)}, ${sqlLiteral(n.title)}, ${sqlLiteral(n.content)}, ${sqlLiteral(n.priority)}, ${sqlLiteral(n.is_published)}, ${sqlLiteral(n.published_at)}) on conflict (id) do update set title = excluded.title, content = excluded.content, priority = excluded.priority, is_published = excluded.is_published, published_at = excluded.published_at;`,
+    );
+  }
+
+  lines.push('', 'commit;', '');
+  return lines.join('\n');
+}
+
+export async function syncLocalDataToSupabase() {
+  if (!supabaseAdmin) {
+    throw new Error('Supabase belum dikonfigurasi pada server. Isi SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY terlebih dahulu.');
+  }
+  const store = ensureLoaded();
+
+  const settingsPayload = {
+    id: 1,
+    portal_name: store.app_settings.portal_name,
+    tagline: store.app_settings.tagline,
+    institution_name: store.app_settings.institution_name,
+    institution_address: store.app_settings.institution_address,
+    contact_email: store.app_settings.contact_email,
+    contact_phone: store.app_settings.contact_phone,
+    updated_at: nowIso(),
+  };
+  const { error: settingsErr } = await supabaseAdmin.from('app_settings').upsert(settingsPayload, { onConflict: 'id' });
+  if (settingsErr) throw new Error(`Gagal menyinkronkan app_settings: ${settingsErr.message}`);
+
+  if (store.categories.length > 0) {
+    const catRows = store.categories.map((c) => ({
+      id: c.id,
+      name: c.name,
+      slug: c.slug,
+      description: c.description,
+      icon: c.icon,
+      color: c.color,
+      sort_order: c.sort_order,
+      is_active: c.is_active,
+    }));
+    const { error } = await supabaseAdmin.from('categories').upsert(catRows, { onConflict: 'id' });
+    if (error) throw new Error(`Gagal menyinkronkan categories: ${error.message}`);
+  }
+
+  const subs = store.subcategories ?? [];
+  if (subs.length > 0) {
+    const subRows = subs.map((s) => ({
+      id: s.id,
+      category_id: s.category_id,
+      name: s.name,
+      slug: s.slug,
+      description: s.description,
+      sort_order: s.sort_order,
+      is_active: s.is_active,
+    }));
+    const { error } = await supabaseAdmin.from('subcategories').upsert(subRows, { onConflict: 'id' });
+    if (error) throw new Error(`Gagal menyinkronkan subcategories: ${error.message}`);
+  }
+
+  if (store.applications.length > 0) {
+    const appRows = store.applications.map((a) => ({
+      id: a.id,
+      category_id: a.category_id,
+      subcategory_id: a.subcategory_id ?? null,
+      name: a.name,
+      description: a.description,
+      url: a.url,
+      icon: a.icon,
+      image_url: a.image_url,
+      is_active: a.is_active,
+      sort_order: a.sort_order,
+    }));
+    const { error } = await supabaseAdmin.from('applications').upsert(appRows, { onConflict: 'id' });
+    if (error) throw new Error(`Gagal menyinkronkan applications: ${error.message}`);
+  }
+
+  if (store.announcements.length > 0) {
+    const annRows = store.announcements.map((n) => ({
+      id: n.id,
+      title: n.title,
+      content: n.content,
+      priority: n.priority,
+      is_published: n.is_published,
+      published_at: n.published_at,
+    }));
+    const { error } = await supabaseAdmin.from('announcements').upsert(annRows, { onConflict: 'id' });
+    if (error) throw new Error(`Gagal menyinkronkan announcements: ${error.message}`);
+  }
+
+  return {
+    ok: true,
+    synced: {
+      settings: true,
+      categories: store.categories.length,
+      subcategories: subs.length,
+      applications: store.applications.length,
+      announcements: store.announcements.length,
+    },
+    message: `Sinkronisasi selesai: ${store.categories.length} kategori, ${subs.length} unit, ${store.applications.length} link aplikasi, dan ${store.announcements.length} pengumuman telah diperbarui di Supabase.`,
+  };
+}
+

@@ -119,7 +119,15 @@ export default function App() {
                   path="/admin/pengaturan"
                   element={
                     <RequireAdmin>
-                      <AdminSettingsPage />
+                      <AdminSettingsPage key="settings-identitas" defaultTab="identitas" />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/admin/database"
+                  element={
+                    <RequireAdmin>
+                      <AdminSettingsPage key="settings-database" defaultTab="database" />
                     </RequireAdmin>
                   }
                 />

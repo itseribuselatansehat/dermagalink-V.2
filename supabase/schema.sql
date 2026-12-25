@@ -273,6 +273,10 @@ create policy "Anyone reads portal settings"
   on public.app_settings for select
   using (true);
 
+create policy "Admins insert portal settings"
+  on public.app_settings for insert
+  with check (public.current_user_role() in ('super_admin', 'admin'));
+
 create policy "Admins update portal settings"
   on public.app_settings for update
   using (public.current_user_role() in ('super_admin', 'admin'))

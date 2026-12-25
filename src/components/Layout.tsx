@@ -5,6 +5,7 @@ import {
   Bell,
   BookOpen,
   ChevronDown,
+  Database,
   FolderKanban,
   HelpCircle,
   Home,
@@ -209,6 +210,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <SidebarLink to="/admin/pengumuman" icon={Megaphone} label="Kelola Pengumuman" />
             <SidebarLink to="/admin/pengguna" icon={Users} label="Manajemen Pengguna" />
             <SidebarLink to="/admin/pengaturan" icon={Settings} label="Pengaturan Aplikasi" />
+            <SidebarLink to="/admin/database" icon={Database} label="Database Supabase" />
             <SidebarLink to="/admin/statistik" icon={BarChart3} label="Laporan Statistik" />
           </div>
         )}

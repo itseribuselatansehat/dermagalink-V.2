@@ -121,3 +121,45 @@ export interface AdminStats {
   byCategory: Array<{ id: string; name: string; color: string; applications: number; accesses: number }>;
   recentApps: ApplicationItem[];
 }
+
+export interface DatabaseTableStatus {
+  name: string;
+  label: string;
+  count: number | null;
+  exists: boolean;
+  error?: string;
+}
+
+export interface DatabaseStatus {
+  mode: 'supabase' | 'local';
+  supabaseConfigured: boolean;
+  projectHost: string | null;
+  envFlags: {
+    hasUrl: boolean;
+    hasAnonKey: boolean;
+    hasServiceRoleKey: boolean;
+  };
+  connected: boolean;
+  latencyMs: number | null;
+  checkedAt: string;
+  localStorePath: string;
+  localStoreExists: boolean;
+  localStoreSizeBytes: number;
+  appliedMigrations: string[];
+  tables: DatabaseTableStatus[];
+  schemaReady: boolean;
+  message: string;
+}
+
+export interface DatabaseSyncResult {
+  ok: boolean;
+  synced: {
+    settings: boolean;
+    categories: number;
+    subcategories: number;
+    applications: number;
+    announcements: number;
+  };
+  message: string;
+}
+

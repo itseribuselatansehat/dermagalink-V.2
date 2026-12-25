@@ -55,6 +55,11 @@ import {
   updateUserProfile,
   upsertEnvSuperAdmin,
   verifySupabasePasswordLogin,
+  getDatabaseStatus,
+  readSupabaseSqlFile,
+  buildPortalBackupJson,
+  buildPortalExportSql,
+  syncLocalDataToSupabase,
 } from './store.ts';
 
 export const apiRouter = Router();
@@ -655,3 +660,72 @@ apiRouter.delete('/admin/users/:id', adminOnly, async (req: AuthedRequest, res) 
     sendServerError(res, err, 'Gagal menghapus pengguna.');
   }
 });
+
+// -----------------------------------------------------------------------------
+// Database Settings & Supabase Diagnostics (Admin / Super Admin)
+// -----------------------------------------------------------------------------
+const superAdminOnly = requireRole('super_admin');
+
+apiRouter.get('/admin/database/status', adminOnly, async (_req, res) => {
+  try {
+    const status = await getDatabaseStatus();
+    res.json(status);
+  } catch (err) {
+    sendServerError(res, err, 'Gagal memuat status database.');
+  }
+});
+
+apiRouter.post('/admin/database/test', adminOnly, async (_req, res) => {
+  try {
+    const status = await getDatabaseStatus();
+    res.json(status);
+  } catch (err) {
+    sendServerError(res, err, 'Gagal menguji koneksi database.');
+  }
+});
+
+apiRouter.get('/admin/database/sql/:kind', adminOnly, async (req, res) => {
+  try {
+    const kind = String(req.params.kind || '').trim().toLowerCase();
+    if (kind !== 'schema' && kind !== 'seed') {
+      res.status(400).json({ error: 'Jenis skrip SQL tidak valid.' });
+      return;
+    }
+    const file = readSupabaseSqlFile(kind);
+    res.json(file);
+  } catch (err) {
+    sendServerError(res, err, 'Gagal membaca berkas SQL Supabase.');
+  }
+});
+
+apiRouter.get('/admin/database/export', adminOnly, async (_req, res) => {
+  try {
+    const backup = await buildPortalBackupJson();
+    res.json(backup);
+  } catch (err) {
+    sendServerError(res, err, 'Gagal mengekspor data backup JSON.');
+  }
+});
+
+apiRouter.get('/admin/database/export-sql', adminOnly, async (_req, res) => {
+  try {
+    const content = await buildPortalExportSql();
+    res.json({
+      filename: `dermaga-link-data-${new Date().toISOString().slice(0, 10)}.sql`,
+      content,
+    });
+  } catch (err) {
+    sendServerError(res, err, 'Gagal membuat skrip SQL dari data saat ini.');
+  }
+});
+
+apiRouter.post('/admin/database/sync', superAdminOnly, async (_req, res) => {
+  try {
+    const result = await syncLocalDataToSupabase();
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal menyinkronkan data ke Supabase.';
+    res.status(400).json({ error: msg });
+  }
+});
+
