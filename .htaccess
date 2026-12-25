@@ -1,0 +1,40 @@
+# Root Apache / LiteSpeed config for Hostinger Shared/Web Hosting Git deployment.
+# When the GitHub repository is deployed directly into public_html/ without Node.js,
+# this transparently serves the pre-built production app inside dist/ instead of
+# exposing the raw Vite source index.html (/src/main.tsx).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Protect server source files and secrets from direct browser download
+  RewriteRule ^(server\.ts|server\.js|server/|data/|supabase/|\.env|package(-lock)?\.json|tsconfig\.json|vite\.config\.ts) - [F,L,NC]
+
+  # Keep API requests untouched
+  RewriteRule ^api/ - [L]
+
+  # Already rewritten into dist/
+  RewriteRule ^dist/ - [L]
+
+  # Serve built index at root when repository is deployed directly into public_html/
+  RewriteCond %{DOCUMENT_ROOT}/dist/index.html -f
+  RewriteRule ^$ dist/index.html [L]
+
+  # Serve built static files from dist/ if they exist
+  RewriteCond %{DOCUMENT_ROOT}/dist/$1 -f [OR]
+  RewriteCond %{DOCUMENT_ROOT}/dist/$1 -d
+  RewriteRule ^(.+)$ dist/$1 [L]
+
+  # Fallback all SPA client routes to dist/index.html
+  RewriteCond %{DOCUMENT_ROOT}/dist/index.html -f
+  RewriteRule ^ dist/index.html [L]
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType application/javascript .js .mjs
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "^(index\.html|sw\.js)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>
