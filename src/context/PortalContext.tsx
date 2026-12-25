@@ -56,8 +56,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const refreshSettings = useCallback(async () => {
     try {
-      const res = await apiFetch<{ settings: AppSettings }>('/api/portal/settings');
-      setSettings(res.settings);
+      const res = await apiFetch<{ settings?: AppSettings }>('/api/portal/settings');
+      if (res?.settings && typeof res.settings.portal_name === 'string') {
+        setSettings(res.settings);
+      }
     } catch {
       // keep defaults
     }
@@ -65,8 +67,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const refreshCategories = useCallback(async () => {
     try {
-      const res = await apiFetch<{ categories: Category[] }>('/api/categories');
-      setCategories(res.categories);
+      const res = await apiFetch<{ categories?: Category[] }>('/api/categories');
+      if (Array.isArray(res?.categories)) {
+        setCategories(res.categories);
+      }
     } catch {
       // keep existing
     }
@@ -74,8 +78,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
 
   const refreshAnnouncements = useCallback(async () => {
     try {
-      const res = await apiFetch<{ announcements: Announcement[] }>('/api/announcements');
-      setLatestAnnouncements(res.announcements.slice(0, 5));
+      const res = await apiFetch<{ announcements?: Announcement[] }>('/api/announcements');
+      if (Array.isArray(res?.announcements)) {
+        setLatestAnnouncements(res.announcements.slice(0, 5));
+      }
     } catch {
       // keep existing
     }
@@ -87,8 +93,10 @@ export function PortalProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const res = await apiFetch<{ favorites: Array<{ id: string }> }>('/api/favorites');
-      setFavoriteIds(new Set(res.favorites.map((f) => f.id)));
+      const res = await apiFetch<{ favorites?: Array<{ id: string }> }>('/api/favorites');
+      if (Array.isArray(res?.favorites)) {
+        setFavoriteIds(new Set(res.favorites.map((f) => f.id)));
+      }
     } catch {
       setFavoriteIds(new Set());
     }

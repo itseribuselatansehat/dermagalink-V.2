@@ -31,11 +31,15 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
   const res = await fetch(path, { ...init, headers });
   const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : {};
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json() : {};
 
   if (!res.ok) {
     const message = typeof data?.error === 'string' ? data.error : `Terjadi kesalahan (${res.status}).`;
     throw new ApiError(message, res.status, data as Record<string, unknown>);
+  }
+  if (!isJson) {
+    throw new ApiError('Server backend API belum merespons dalam format JSON.', 502);
   }
   return data as T;
 }

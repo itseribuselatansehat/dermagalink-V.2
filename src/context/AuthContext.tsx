@@ -35,13 +35,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshAuthStatus = useCallback(async () => {
     try {
       const data = await apiFetch<{
-        needsAdminSetup: boolean;
-        supabaseMode: boolean;
-        envAdminEmail: string | null;
+        needsAdminSetup?: boolean;
+        supabaseMode?: boolean;
+        envAdminEmail?: string | null;
       }>('/api/auth/status');
-      setNeedsAdminSetup(data.needsAdminSetup);
-      setSupabaseMode(data.supabaseMode);
-      setEnvAdminEmail(data.envAdminEmail);
+      if (typeof data?.needsAdminSetup === 'boolean') setNeedsAdminSetup(data.needsAdminSetup);
+      if (typeof data?.supabaseMode === 'boolean') setSupabaseMode(data.supabaseMode);
+      if (data && 'envAdminEmail' in data) setEnvAdminEmail(data.envAdminEmail ?? null);
     } catch {
       // keep defaults on transient error
     } finally {

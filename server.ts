@@ -7,7 +7,17 @@ import { apiRouter } from './server/routes.ts';
 async function startServer() {
   const app = express();
   const PORT = Number(process.env['PORT'] || 3000);
-  const isProd = process.env['NODE_ENV'] === 'production';
+  const runningCompiledServer = process.argv.some((arg) => arg.endsWith('server.js'));
+  const isDevLifecycle = process.env['npm_lifecycle_event'] === 'dev';
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+
+  // Serve built static frontend in production, when running compiled server.js,
+  // or whenever NODE_ENV is unset outside of `npm run dev` and dist/index.html exists.
+  const useProdStatic =
+    process.env['NODE_ENV'] === 'production' ||
+    runningCompiledServer ||
+    (!isDevLifecycle && process.env['NODE_ENV'] !== 'development' && fs.existsSync(distIndex));
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1.5mb' }));
@@ -19,6 +29,15 @@ async function startServer() {
     next();
   });
 
+  // Lightweight health endpoint for hosting platforms (Hostinger / Cloud Run)
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      mode: useProdStatic ? 'production' : 'development',
+      distReady: fs.existsSync(distIndex),
+    });
+  });
+
   // REST API endpoints
   app.use('/api', apiRouter);
 
@@ -27,7 +46,7 @@ async function startServer() {
     res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
   });
 
-  if (!isProd) {
+  if (!useProdStatic) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -68,18 +87,37 @@ async function startServer() {
     });
 
     app.use(vite.middlewares);
+  } else if (fs.existsSync(distIndex)) {
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith('.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          }
+        },
+      }),
+    );
+    app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(distIndex);
+    });
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distDir, 'index.html'));
-      });
-    }
+    app.get('*', (_req, res) => {
+      res
+        .status(503)
+        .setHeader('Content-Type', 'text/html; charset=utf-8')
+        .send(
+          '<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Dermaga Link — Build Diperlukan</title></head><body style="font-family:sans-serif;padding:40px;max-width:600px;margin:auto;line-height:1.6"><h2>Folder <code>dist/</code> belum tersedia</h2><p>Jalankan perintah <code>npm run build</code> terlebih dahulu di server/Hostinger sebelum menjalankan <code>npm start</code>.</p></body></html>',
+        );
+    });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Dermaga Link server berjalan di http://localhost:${PORT}`);
+    console.log(
+      `Dermaga Link server (${useProdStatic ? 'production' : 'development'}) berjalan di http://localhost:${PORT}`,
+    );
   });
 }
 
