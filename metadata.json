@@ -1,0 +1,6 @@
+{
+  "name": "Dermaga Link",
+  "description": "Portal digital terintegrasi Puskesmas Kepulauan Seribu Selatan — Satu Pintu, Banyak Akses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Dermaga Link">
+  <rect width="128" height="128" rx="28" fill="#08244E"/>
+  <path d="M64 26 L64 78 L34 78 Z" fill="#FFFFFF"/>
+  <path d="M68 34 L94 78 L68 78 Z" fill="#E0F2FE"/>
+  <path d="M26 84 H102 L92 94 H36 Z" fill="#FFFFFF"/>
+  <path d="M18 98 Q42 86 64 98 T110 98" fill="none" stroke="#38BDF8" stroke-width="6" stroke-linecap="round"/>
+  <path d="M22 109 Q44 99 66 109 T106 109" fill="none" stroke="#06B6D4" stroke-width="5" stroke-linecap="round"/>
+</svg>
