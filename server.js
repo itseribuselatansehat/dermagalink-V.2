@@ -3,7 +3,7 @@ import "dotenv/config";
 import express from "express";
 import fs2 from "node:fs";
 import path2 from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // server/routes.ts
 import { Router } from "express";
@@ -261,10 +261,13 @@ import crypto2 from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
-var DATA_DIR = path.resolve(process.cwd(), "data");
+import { fileURLToPath } from "node:url";
+var STORE_DIR = path.dirname(fileURLToPath(import.meta.url));
+var DATA_DIR = fs.existsSync(path.resolve(process.cwd(), "data")) ? path.resolve(process.cwd(), "data") : path.resolve(STORE_DIR, "data");
 var STORE_FILE = path.join(DATA_DIR, "dermaga-store.json");
-var SUPABASE_URL = process.env["SUPABASE_URL"]?.trim() || "";
-var SUPABASE_SERVICE_ROLE_KEY = process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim() || "";
+var SUPABASE_URL = (process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"] || "").trim();
+var SUPABASE_ANON_KEY = (process.env["SUPABASE_ANON_KEY"] || process.env["VITE_SUPABASE_ANON_KEY"] || "").trim();
+var SUPABASE_SERVICE_ROLE_KEY = (process.env["SUPABASE_SERVICE_ROLE_KEY"] || "").trim();
 var isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 var supabaseAdmin = null;
 if (isSupabaseConfigured) {
@@ -1191,13 +1194,22 @@ async function claimInitialSuperAdmin(input) {
 }
 async function verifySupabasePasswordLogin(email, password) {
   if (!supabaseAdmin) return null;
-  const anonKey = process.env["SUPABASE_ANON_KEY"]?.trim() || SUPABASE_SERVICE_ROLE_KEY;
+  const anonKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
   const authClient = createClient(SUPABASE_URL, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
-  if (error || !data.user) return null;
-  const { data: profile } = await supabaseAdmin.from("profiles").select("id, full_name, email, role, unit, avatar_url, created_at").eq("id", data.user.id).maybeSingle();
+  if (error) {
+    if (/email not confirmed/i.test(error.message)) {
+      throw new Error("Email akun Supabase belum dikonfirmasi. Aktifkan konfirmasi email di menu Authentication \u2192 Users di Supabase.");
+    }
+    return null;
+  }
+  if (!data.user) return null;
+  const { data: profile, error: profileErr } = await supabaseAdmin.from("profiles").select("id, full_name, email, role, unit, avatar_url, created_at").eq("id", data.user.id).maybeSingle();
+  if (profileErr && /relation .*profiles.* does not exist/i.test(profileErr.message)) {
+    throw new Error("Tabel public.profiles belum dibuat di Supabase. Jalankan skrip supabase/schema.sql di SQL Editor Supabase terlebih dahulu.");
+  }
   if (profile) return profile;
   const inserted = {
     id: data.user.id,
@@ -1207,7 +1219,10 @@ async function verifySupabasePasswordLogin(email, password) {
     unit: "Umum",
     avatar_url: null
   };
-  const { data: created } = await supabaseAdmin.from("profiles").upsert(inserted).select("id, full_name, email, role, unit, avatar_url, created_at").single();
+  const { data: created, error: createErr } = await supabaseAdmin.from("profiles").upsert(inserted, { onConflict: "id" }).select("id, full_name, email, role, unit, avatar_url, created_at").maybeSingle();
+  if (createErr || !created) {
+    throw new Error("Login Supabase berhasil, namun profil belum dapat dimuat dari tabel public.profiles.");
+  }
   return created;
 }
 async function createUserProfile(input) {
@@ -2013,7 +2028,7 @@ function sqlLiteral(value) {
 async function getDatabaseStatus() {
   const checkedAt = nowIso();
   const hasUrl = Boolean(SUPABASE_URL);
-  const hasAnonKey = Boolean(process.env["SUPABASE_ANON_KEY"]?.trim());
+  const hasAnonKey = Boolean(SUPABASE_ANON_KEY);
   const hasServiceRoleKey = Boolean(SUPABASE_SERVICE_ROLE_KEY);
   const localStoreExists = fs.existsSync(STORE_FILE);
   const localStoreSizeBytes = localStoreExists ? fs.statSync(STORE_FILE).size : 0;
@@ -2864,7 +2879,7 @@ apiRouter.post("/admin/database/sync", superAdminOnly, async (_req, res) => {
 });
 
 // server.ts
-var SERVER_DIR = path2.dirname(fileURLToPath(import.meta.url));
+var SERVER_DIR = path2.dirname(fileURLToPath2(import.meta.url));
 function resolveDistDir() {
   const candidates = [
     path2.resolve(SERVER_DIR, "dist"),

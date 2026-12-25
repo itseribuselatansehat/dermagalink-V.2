@@ -20,11 +20,17 @@ import type {
 } from './types.ts';
 import { sanitizeProfile, slugify } from './security.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+import { fileURLToPath } from 'node:url';
+
+const STORE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
+  ? path.resolve(process.cwd(), 'data')
+  : path.resolve(STORE_DIR, 'data');
 const STORE_FILE = path.join(DATA_DIR, 'dermaga-store.json');
 
-const SUPABASE_URL = process.env['SUPABASE_URL']?.trim() || '';
-const SUPABASE_SERVICE_ROLE_KEY = process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim() || '';
+const SUPABASE_URL = (process.env['SUPABASE_URL'] || process.env['VITE_SUPABASE_URL'] || '').trim();
+const SUPABASE_ANON_KEY = (process.env['SUPABASE_ANON_KEY'] || process.env['VITE_SUPABASE_ANON_KEY'] || '').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env['SUPABASE_SERVICE_ROLE_KEY'] || '').trim();
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 
 let supabaseAdmin: SupabaseClient | null = null;
@@ -1022,18 +1028,30 @@ export async function verifySupabasePasswordLogin(
   password: string,
 ): Promise<PublicProfile | null> {
   if (!supabaseAdmin) return null;
-  const anonKey = process.env['SUPABASE_ANON_KEY']?.trim() || SUPABASE_SERVICE_ROLE_KEY;
+  const anonKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
   const authClient = createClient(SUPABASE_URL, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
-  if (error || !data.user) return null;
-  const { data: profile } = await supabaseAdmin
+  if (error) {
+    if (/email not confirmed/i.test(error.message)) {
+      throw new Error('Email akun Supabase belum dikonfirmasi. Aktifkan konfirmasi email di menu Authentication → Users di Supabase.');
+    }
+    return null;
+  }
+  if (!data.user) return null;
+
+  const { data: profile, error: profileErr } = await supabaseAdmin
     .from('profiles')
     .select('id, full_name, email, role, unit, avatar_url, created_at')
     .eq('id', data.user.id)
     .maybeSingle();
+
+  if (profileErr && /relation .*profiles.* does not exist/i.test(profileErr.message)) {
+    throw new Error('Tabel public.profiles belum dibuat di Supabase. Jalankan skrip supabase/schema.sql di SQL Editor Supabase terlebih dahulu.');
+  }
   if (profile) return profile as PublicProfile;
+
   const inserted = {
     id: data.user.id,
     full_name: (data.user.user_metadata?.full_name as string) || email.split('@')[0] || 'Pegawai',
@@ -1042,11 +1060,14 @@ export async function verifySupabasePasswordLogin(
     unit: 'Umum',
     avatar_url: null,
   };
-  const { data: created } = await supabaseAdmin
+  const { data: created, error: createErr } = await supabaseAdmin
     .from('profiles')
-    .upsert(inserted)
+    .upsert(inserted, { onConflict: 'id' })
     .select('id, full_name, email, role, unit, avatar_url, created_at')
-    .single();
+    .maybeSingle();
+  if (createErr || !created) {
+    throw new Error('Login Supabase berhasil, namun profil belum dapat dimuat dari tabel public.profiles.');
+  }
   return created as PublicProfile;
 }
 
@@ -2158,7 +2179,7 @@ function sqlLiteral(value: string | number | boolean | null | undefined): string
 export async function getDatabaseStatus() {
   const checkedAt = nowIso();
   const hasUrl = Boolean(SUPABASE_URL);
-  const hasAnonKey = Boolean(process.env['SUPABASE_ANON_KEY']?.trim());
+  const hasAnonKey = Boolean(SUPABASE_ANON_KEY);
   const hasServiceRoleKey = Boolean(SUPABASE_SERVICE_ROLE_KEY);
   const localStoreExists = fs.existsSync(STORE_FILE);
   const localStoreSizeBytes = localStoreExists ? fs.statSync(STORE_FILE).size : 0;
