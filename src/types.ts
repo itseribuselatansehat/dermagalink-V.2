@@ -138,7 +138,14 @@ export interface DatabaseStatus {
     hasUrl: boolean;
     hasAnonKey: boolean;
     hasServiceRoleKey: boolean;
+    urlValid?: boolean;
   };
+  matchedEnvKeys?: {
+    url: string | null;
+    anonKey: string | null;
+    serviceRoleKey: string | null;
+  };
+  detectedEnvNames?: string[];
   connected: boolean;
   latencyMs: number | null;
   checkedAt: string;

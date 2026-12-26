@@ -260,20 +260,81 @@ function createAuthMiddleware(getProfileById2) {
 import crypto2 from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { createClient } from "@supabase/supabase-js";
 import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import { createClient } from "@supabase/supabase-js";
 var STORE_DIR = path.dirname(fileURLToPath(import.meta.url));
+for (const envPath of [path.resolve(STORE_DIR, ".env"), path.resolve(STORE_DIR, "..", ".env")]) {
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: false });
+  }
+}
 var DATA_DIR = fs.existsSync(path.resolve(process.cwd(), "data")) ? path.resolve(process.cwd(), "data") : path.resolve(STORE_DIR, "data");
 var STORE_FILE = path.join(DATA_DIR, "dermaga-store.json");
-var SUPABASE_URL = (process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"] || "").trim();
-var SUPABASE_ANON_KEY = (process.env["SUPABASE_ANON_KEY"] || process.env["VITE_SUPABASE_ANON_KEY"] || "").trim();
-var SUPABASE_SERVICE_ROLE_KEY = (process.env["SUPABASE_SERVICE_ROLE_KEY"] || "").trim();
-var isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+function cleanEnvValue(raw) {
+  if (!raw) return "";
+  return raw.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+}
+function readFirstEnv(keys) {
+  for (const k of keys) {
+    const val = cleanEnvValue(process.env[k]);
+    if (val) return { value: val, matchedKey: k };
+  }
+  return { value: "", matchedKey: null };
+}
+var URL_ENV_ALIASES = [
+  "SUPABASE_URL",
+  "VITE_SUPABASE_URL",
+  "NEXT_PUBLIC_SUPABASE_URL",
+  "PUBLIC_SUPABASE_URL"
+];
+var ANON_ENV_ALIASES = [
+  "SUPABASE_ANON_KEY",
+  "VITE_SUPABASE_ANON_KEY",
+  "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+  "PUBLIC_SUPABASE_ANON_KEY",
+  "SUPABASE_PUBLISHABLE_KEY",
+  "VITE_SUPABASE_PUBLISHABLE_KEY",
+  "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+  "SUPABASE_KEY"
+];
+var SERVICE_ENV_ALIASES = [
+  "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_SERVICE_KEY",
+  "SUPABASE_SECRET_KEY",
+  "SUPABASE_SERVICE_ROLE",
+  "SERVICE_ROLE_KEY"
+];
+var urlResolved = readFirstEnv(URL_ENV_ALIASES);
+var anonResolved = readFirstEnv(ANON_ENV_ALIASES);
+var serviceResolved = readFirstEnv(SERVICE_ENV_ALIASES);
+var SUPABASE_URL = urlResolved.value.replace(/\/+$/, "");
+var SUPABASE_ANON_KEY = anonResolved.value;
+var SUPABASE_SERVICE_ROLE_KEY = serviceResolved.value;
+function isValidHttpUrl(raw) {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+var SUPABASE_URL_VALID = isValidHttpUrl(SUPABASE_URL);
+var isSupabaseConfigured = Boolean(SUPABASE_URL_VALID && SUPABASE_SERVICE_ROLE_KEY);
 var supabaseAdmin = null;
 if (isSupabaseConfigured) {
-  supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
+  try {
+    supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+  } catch (err) {
+    console.error("Gagal menginisialisasi klien Supabase:", err instanceof Error ? err.message : err);
+    supabaseAdmin = null;
+  }
+}
+function getDetectedSupabaseEnvNames() {
+  return Object.keys(process.env).filter((k) => /SUPA|SERVICE_ROLE|ANON_KEY|PUBLISHABLE/i.test(k) && Boolean(cleanEnvValue(process.env[k]))).sort();
 }
 function nowIso() {
   return (/* @__PURE__ */ new Date()).toISOString();
@@ -2028,8 +2089,15 @@ function sqlLiteral(value) {
 async function getDatabaseStatus() {
   const checkedAt = nowIso();
   const hasUrl = Boolean(SUPABASE_URL);
+  const urlValid = SUPABASE_URL_VALID;
   const hasAnonKey = Boolean(SUPABASE_ANON_KEY);
   const hasServiceRoleKey = Boolean(SUPABASE_SERVICE_ROLE_KEY);
+  const matchedEnvKeys = {
+    url: urlResolved.matchedKey,
+    anonKey: anonResolved.matchedKey,
+    serviceRoleKey: serviceResolved.matchedKey
+  };
+  const detectedEnvNames = getDetectedSupabaseEnvNames();
   const localStoreExists = fs.existsSync(STORE_FILE);
   const localStoreSizeBytes = localStoreExists ? fs.statSync(STORE_FILE).size : 0;
   const store = ensureLoaded();
@@ -2073,7 +2141,9 @@ async function getDatabaseStatus() {
       mode: "supabase",
       supabaseConfigured: true,
       projectHost: getProjectHostSafe(),
-      envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey },
+      envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey, urlValid },
+      matchedEnvKeys,
+      detectedEnvNames,
       connected,
       latencyMs,
       checkedAt,
@@ -2083,7 +2153,7 @@ async function getDatabaseStatus() {
       appliedMigrations: store.applied_migrations ?? [],
       tables,
       schemaReady,
-      message: !connected ? "Koneksi ke Supabase gagal. Periksa kembali SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY di Environment Variables." : schemaReady ? `Terhubung ke Supabase PostgreSQL (${latencyMs} ms). Seluruh ${SUPABASE_TABLES.length} tabel siap digunakan.` : `Terhubung ke Supabase (${latencyMs} ms), namun baru ${readyCount}/${SUPABASE_TABLES.length} tabel tersedia. Jalankan skrip schema.sql di Supabase SQL Editor.`
+      message: !connected ? "Koneksi ke Supabase gagal. Periksa kembali SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY (atau Secret Key) di Environment Variables." : schemaReady ? `Terhubung ke Supabase PostgreSQL (${latencyMs} ms). Seluruh ${SUPABASE_TABLES.length} tabel siap digunakan.` : `Terhubung ke Supabase (${latencyMs} ms), namun baru ${readyCount}/${SUPABASE_TABLES.length} tabel tersedia. Jalankan skrip schema.sql di Supabase SQL Editor.`
     };
   }
   const localCounts = {
@@ -2096,11 +2166,21 @@ async function getDatabaseStatus() {
     access_logs: store.access_logs.length,
     app_settings: 1
   };
+  let statusMessage = "Berjalan dalam mode penyimpanan lokal persisten (data/dermaga-store.json). Tambahkan variabel Supabase di Secrets untuk beralih ke PostgreSQL.";
+  if (hasUrl && !urlValid) {
+    statusMessage = "Format SUPABASE_URL tidak valid. Gunakan Project URL berformat https://xxxx.supabase.co (bukan link postgresql://).";
+  } else if (hasUrl && !hasServiceRoleKey) {
+    statusMessage = hasAnonKey ? "SUPABASE_URL dan Anon/Publishable Key sudah terbaca, namun SUPABASE_SERVICE_ROLE_KEY (Secret Key) belum terbaca oleh server. Pastikan namanya tepat lalu Restart server." : "SUPABASE_URL sudah terbaca, namun SUPABASE_ANON_KEY dan SUPABASE_SERVICE_ROLE_KEY belum terbaca oleh server. Periksa nama variabel di Environment Variables Hostinger/Secrets lalu Restart server.";
+  } else if (!hasUrl && (hasAnonKey || hasServiceRoleKey)) {
+    statusMessage = "Key Supabase sudah terbaca, namun SUPABASE_URL belum terisi atau belum valid.";
+  }
   return {
     mode: "local",
     supabaseConfigured: false,
     projectHost: getProjectHostSafe(),
-    envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey },
+    envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey, urlValid },
+    matchedEnvKeys,
+    detectedEnvNames,
     connected: true,
     latencyMs: 0,
     checkedAt,
@@ -2115,7 +2195,7 @@ async function getDatabaseStatus() {
       exists: true
     })),
     schemaReady: true,
-    message: hasUrl || hasServiceRoleKey ? "Konfigurasi Supabase belum lengkap. Pastikan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY keduanya telah diisi lalu muat ulang server." : "Berjalan dalam mode penyimpanan lokal persisten (data/dermaga-store.json). Tambahkan variabel Supabase di Secrets untuk beralih ke PostgreSQL."
+    message: statusMessage
   };
 }
 function readSupabaseSqlFile(kind) {
@@ -2894,12 +2974,13 @@ function resolveDistDir() {
 }
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env["PORT"] || 3e3);
   const runningCompiledServer = process.argv.some((arg) => arg.endsWith("server.js"));
   const isDevLifecycle = process.env["npm_lifecycle_event"] === "dev";
   const distDir = resolveDistDir();
   const distIndex = path2.join(distDir, "index.html");
   const useProdStatic = process.env["NODE_ENV"] === "production" || runningCompiledServer || !isDevLifecycle && process.env["NODE_ENV"] !== "development" && fs2.existsSync(distIndex);
+  const requestedPort = Number(process.env["PORT"] || 3e3);
+  const PORT = !useProdStatic && requestedPort === 8080 ? 3e3 : requestedPort;
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "1.5mb" }));
   app.use((_req, res, next) => {

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AccessLogRecord,
@@ -20,24 +22,93 @@ import type {
 } from './types.ts';
 import { sanitizeProfile, slugify } from './security.ts';
 
-import { fileURLToPath } from 'node:url';
-
 const STORE_DIR = path.dirname(fileURLToPath(import.meta.url));
+// Ensure .env placed beside server.js (Hostinger Passenger/Node) or repo root is loaded even when cwd differs.
+for (const envPath of [path.resolve(STORE_DIR, '.env'), path.resolve(STORE_DIR, '..', '.env')]) {
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: false });
+  }
+}
+
 const DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
   ? path.resolve(process.cwd(), 'data')
   : path.resolve(STORE_DIR, 'data');
 const STORE_FILE = path.join(DATA_DIR, 'dermaga-store.json');
 
-const SUPABASE_URL = (process.env['SUPABASE_URL'] || process.env['VITE_SUPABASE_URL'] || '').trim();
-const SUPABASE_ANON_KEY = (process.env['SUPABASE_ANON_KEY'] || process.env['VITE_SUPABASE_ANON_KEY'] || '').trim();
-const SUPABASE_SERVICE_ROLE_KEY = (process.env['SUPABASE_SERVICE_ROLE_KEY'] || '').trim();
-export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+function cleanEnvValue(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
+function readFirstEnv(keys: string[]): { value: string; matchedKey: string | null } {
+  for (const k of keys) {
+    const val = cleanEnvValue(process.env[k]);
+    if (val) return { value: val, matchedKey: k };
+  }
+  return { value: '', matchedKey: null };
+}
+
+const URL_ENV_ALIASES = [
+  'SUPABASE_URL',
+  'VITE_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'PUBLIC_SUPABASE_URL',
+];
+const ANON_ENV_ALIASES = [
+  'SUPABASE_ANON_KEY',
+  'VITE_SUPABASE_ANON_KEY',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'PUBLIC_SUPABASE_ANON_KEY',
+  'SUPABASE_PUBLISHABLE_KEY',
+  'VITE_SUPABASE_PUBLISHABLE_KEY',
+  'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  'SUPABASE_KEY',
+];
+const SERVICE_ENV_ALIASES = [
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_SERVICE_KEY',
+  'SUPABASE_SECRET_KEY',
+  'SUPABASE_SERVICE_ROLE',
+  'SERVICE_ROLE_KEY',
+];
+
+const urlResolved = readFirstEnv(URL_ENV_ALIASES);
+const anonResolved = readFirstEnv(ANON_ENV_ALIASES);
+const serviceResolved = readFirstEnv(SERVICE_ENV_ALIASES);
+
+const SUPABASE_URL = urlResolved.value.replace(/\/+$/, '');
+const SUPABASE_ANON_KEY = anonResolved.value;
+const SUPABASE_SERVICE_ROLE_KEY = serviceResolved.value;
+
+function isValidHttpUrl(raw: string): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const SUPABASE_URL_VALID = isValidHttpUrl(SUPABASE_URL);
+export const isSupabaseConfigured = Boolean(SUPABASE_URL_VALID && SUPABASE_SERVICE_ROLE_KEY);
 
 let supabaseAdmin: SupabaseClient | null = null;
 if (isSupabaseConfigured) {
-  supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  try {
+    supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  } catch (err) {
+    console.error('Gagal menginisialisasi klien Supabase:', err instanceof Error ? err.message : err);
+    supabaseAdmin = null;
+  }
+}
+
+function getDetectedSupabaseEnvNames(): string[] {
+  return Object.keys(process.env)
+    .filter((k) => /SUPA|SERVICE_ROLE|ANON_KEY|PUBLISHABLE/i.test(k) && Boolean(cleanEnvValue(process.env[k])))
+    .sort();
 }
 
 function nowIso(): string {
@@ -2179,8 +2250,15 @@ function sqlLiteral(value: string | number | boolean | null | undefined): string
 export async function getDatabaseStatus() {
   const checkedAt = nowIso();
   const hasUrl = Boolean(SUPABASE_URL);
+  const urlValid = SUPABASE_URL_VALID;
   const hasAnonKey = Boolean(SUPABASE_ANON_KEY);
   const hasServiceRoleKey = Boolean(SUPABASE_SERVICE_ROLE_KEY);
+  const matchedEnvKeys = {
+    url: urlResolved.matchedKey,
+    anonKey: anonResolved.matchedKey,
+    serviceRoleKey: serviceResolved.matchedKey,
+  };
+  const detectedEnvNames = getDetectedSupabaseEnvNames();
   const localStoreExists = fs.existsSync(STORE_FILE);
   const localStoreSizeBytes = localStoreExists ? fs.statSync(STORE_FILE).size : 0;
   const store = ensureLoaded();
@@ -2228,7 +2306,9 @@ export async function getDatabaseStatus() {
       mode: 'supabase' as const,
       supabaseConfigured: true,
       projectHost: getProjectHostSafe(),
-      envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey },
+      envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey, urlValid },
+      matchedEnvKeys,
+      detectedEnvNames,
       connected,
       latencyMs,
       checkedAt,
@@ -2239,7 +2319,7 @@ export async function getDatabaseStatus() {
       tables,
       schemaReady,
       message: !connected
-        ? 'Koneksi ke Supabase gagal. Periksa kembali SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY di Environment Variables.'
+        ? 'Koneksi ke Supabase gagal. Periksa kembali SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY (atau Secret Key) di Environment Variables.'
         : schemaReady
           ? `Terhubung ke Supabase PostgreSQL (${latencyMs} ms). Seluruh ${SUPABASE_TABLES.length} tabel siap digunakan.`
           : `Terhubung ke Supabase (${latencyMs} ms), namun baru ${readyCount}/${SUPABASE_TABLES.length} tabel tersedia. Jalankan skrip schema.sql di Supabase SQL Editor.`,
@@ -2257,11 +2337,27 @@ export async function getDatabaseStatus() {
     app_settings: 1,
   };
 
+  let statusMessage =
+    'Berjalan dalam mode penyimpanan lokal persisten (data/dermaga-store.json). Tambahkan variabel Supabase di Secrets untuk beralih ke PostgreSQL.';
+  if (hasUrl && !urlValid) {
+    statusMessage =
+      'Format SUPABASE_URL tidak valid. Gunakan Project URL berformat https://xxxx.supabase.co (bukan link postgresql://).';
+  } else if (hasUrl && !hasServiceRoleKey) {
+    statusMessage = hasAnonKey
+      ? 'SUPABASE_URL dan Anon/Publishable Key sudah terbaca, namun SUPABASE_SERVICE_ROLE_KEY (Secret Key) belum terbaca oleh server. Pastikan namanya tepat lalu Restart server.'
+      : 'SUPABASE_URL sudah terbaca, namun SUPABASE_ANON_KEY dan SUPABASE_SERVICE_ROLE_KEY belum terbaca oleh server. Periksa nama variabel di Environment Variables Hostinger/Secrets lalu Restart server.';
+  } else if (!hasUrl && (hasAnonKey || hasServiceRoleKey)) {
+    statusMessage =
+      'Key Supabase sudah terbaca, namun SUPABASE_URL belum terisi atau belum valid.';
+  }
+
   return {
     mode: 'local' as const,
     supabaseConfigured: false,
     projectHost: getProjectHostSafe(),
-    envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey },
+    envFlags: { hasUrl, hasAnonKey, hasServiceRoleKey, urlValid },
+    matchedEnvKeys,
+    detectedEnvNames,
     connected: true,
     latencyMs: 0,
     checkedAt,
@@ -2276,10 +2372,7 @@ export async function getDatabaseStatus() {
       exists: true,
     })),
     schemaReady: true,
-    message:
-      hasUrl || hasServiceRoleKey
-        ? 'Konfigurasi Supabase belum lengkap. Pastikan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY keduanya telah diisi lalu muat ulang server.'
-        : 'Berjalan dalam mode penyimpanan lokal persisten (data/dermaga-store.json). Tambahkan variabel Supabase di Secrets untuk beralih ke PostgreSQL.',
+    message: statusMessage,
   };
 }
 

@@ -177,10 +177,34 @@ export function DatabaseSettingsPanel() {
   const activeSql = sqlCache[sqlTab];
   const isSupabase = status?.mode === 'supabase';
   const envItems = [
-    { key: 'SUPABASE_URL', label: 'Project URL Supabase', ok: status?.envFlags.hasUrl ?? false },
-    { key: 'SUPABASE_ANON_KEY', label: 'Anon / Public Key (Auth Login)', ok: status?.envFlags.hasAnonKey ?? false },
-    { key: 'SUPABASE_SERVICE_ROLE_KEY', label: 'Service Role Key (Server API)', ok: status?.envFlags.hasServiceRoleKey ?? false },
+    {
+      key: 'SUPABASE_URL',
+      label: 'Project URL Supabase (https://xxxx.supabase.co)',
+      ok: Boolean(status?.envFlags.hasUrl && status?.envFlags.urlValid !== false),
+      matched: status?.matchedEnvKeys?.url ?? null,
+      invalid: Boolean(status?.envFlags.hasUrl && status?.envFlags.urlValid === false),
+    },
+    {
+      key: 'SUPABASE_ANON_KEY',
+      label: 'Anon / Publishable Key (Auth Login)',
+      ok: status?.envFlags.hasAnonKey ?? false,
+      matched: status?.matchedEnvKeys?.anonKey ?? null,
+      invalid: false,
+    },
+    {
+      key: 'SUPABASE_SERVICE_ROLE_KEY',
+      label: 'Service Role / Secret Key (Server API)',
+      ok: status?.envFlags.hasServiceRoleKey ?? false,
+      matched: status?.matchedEnvKeys?.serviceRoleKey ?? null,
+      invalid: false,
+    },
   ];
+  const extraDetectedNames = (status?.detectedEnvNames ?? []).filter(
+    (name) =>
+      name !== status?.matchedEnvKeys?.url &&
+      name !== status?.matchedEnvKeys?.anonKey &&
+      name !== status?.matchedEnvKeys?.serviceRoleKey,
+  );
 
   return (
     <div className="space-y-6">
@@ -304,19 +328,30 @@ export function DatabaseSettingsPanel() {
                     <p className="text-xs font-mono font-semibold text-[#0B2344] dark:text-slate-100 truncate">
                       {item.key}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{item.label}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.matched && item.matched !== item.key
+                        ? `Terbaca via alias: ${item.matched}`
+                        : item.label}
+                    </p>
                   </div>
                   <span
                     className={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
                       item.ok
                         ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-slate-500 dark:text-slate-400'
+                        : item.invalid
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     {item.ok ? (
                       <>
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Terpasang
+                      </>
+                    ) : item.invalid ? (
+                      <>
+                        <XCircle className="h-3.5 w-3.5" />
+                        URL Tidak Valid
                       </>
                     ) : (
                       <>
@@ -328,6 +363,13 @@ export function DatabaseSettingsPanel() {
                 </div>
               ))}
             </div>
+
+            {extraDetectedNames.length > 0 && (
+              <div className="mt-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 px-3.5 py-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                <p className="font-semibold">Nama variabel lain terdeteksi di server:</p>
+                <p className="mt-1 font-mono break-words">{extraDetectedNames.join(', ')}</p>
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl bg-sky-50/80 dark:bg-slate-900/60 border border-sky-100 dark:border-slate-700/70 p-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">

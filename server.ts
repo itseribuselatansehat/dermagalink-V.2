@@ -22,7 +22,6 @@ function resolveDistDir(): string {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env['PORT'] || 3000);
   const runningCompiledServer = process.argv.some((arg) => arg.endsWith('server.js'));
   const isDevLifecycle = process.env['npm_lifecycle_event'] === 'dev';
   const distDir = resolveDistDir();
@@ -34,6 +33,9 @@ async function startServer() {
     process.env['NODE_ENV'] === 'production' ||
     runningCompiledServer ||
     (!isDevLifecycle && process.env['NODE_ENV'] !== 'development' && fs.existsSync(distIndex));
+
+  const requestedPort = Number(process.env['PORT'] || 3000);
+  const PORT = !useProdStatic && requestedPort === 8080 ? 3000 : requestedPort;
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1.5mb' }));
