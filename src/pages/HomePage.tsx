@@ -452,7 +452,7 @@ export function HomePage() {
                 onClick={() => openAuthModal('login')}
                 className="mt-3 rounded-xl bg-[#0E5CAD] hover:bg-[#0B4B8E] text-white text-xs font-semibold px-4 py-2 transition-colors"
               >
-                Masuk Sekarang
+                Login
               </button>
             </div>
           ) : (

@@ -115,28 +115,10 @@ apiRouter.post('/auth/setup-admin', async (req, res) => {
   }
 });
 
-apiRouter.post('/auth/register', async (req, res) => {
-  try {
-    const parsed = registerSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: formatZodError(parsed.error) });
-      return;
-    }
-    // Public registration always assigns 'pegawai' role (never trusts client role)
-    const profile = await createUserProfile({
-      full_name: parsed.data.full_name,
-      email: parsed.data.email,
-      unit: parsed.data.unit,
-      role: 'pegawai',
-      password_hash: hashPassword(parsed.data.password),
-      rawPasswordForSupabase: parsed.data.password,
-    });
-    const token = signSessionToken(profile.id, profile.email);
-    res.status(201).json({ token, user: profile });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Gagal mendaftarkan akun.';
-    res.status(msg.includes('terdaftar') ? 409 : 400).json({ error: msg });
-  }
+apiRouter.post('/auth/register', async (_req, res) => {
+  res.status(403).json({
+    error: 'Pendaftaran akun baru dinonaktifkan. Silakan hubungi Super Admin atau Administrator.',
+  });
 });
 
 apiRouter.post('/auth/login', async (req, res) => {

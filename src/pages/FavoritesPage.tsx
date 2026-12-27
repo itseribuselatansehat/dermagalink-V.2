@@ -63,7 +63,7 @@ export function FavoritesPage() {
           onClick={() => openAuthModal('login')}
           className="mt-6 rounded-xl bg-[#0E5CAD] hover:bg-[#0B4B8E] text-white text-sm font-semibold px-6 py-2.5 transition-colors"
         >
-          Masuk ke Akun
+          Login
         </button>
       </div>
     );

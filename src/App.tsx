@@ -26,7 +26,7 @@ import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { AdminStatsPage } from './pages/admin/AdminStatsPage';
 
 function RequireAdmin({ children }: { children: ReactNode }) {
-  const { user, isAdmin, openAuthModal, needsAdminSetup } = useAuth();
+  const { user, isAdmin, openAuthModal } = useAuth();
 
   if (!user || !isAdmin) {
     return (
@@ -45,10 +45,10 @@ function RequireAdmin({ children }: { children: ReactNode }) {
         {!user && (
           <button
             type="button"
-            onClick={() => openAuthModal(needsAdminSetup ? 'setup' : 'login')}
+            onClick={() => openAuthModal('login')}
             className="mt-6 rounded-xl bg-[#0E5CAD] hover:bg-[#0B4B8E] text-white text-sm font-semibold px-6 py-2.5 transition-colors"
           >
-            {needsAdminSetup ? 'Aktifkan Akun Super Admin' : 'Masuk Administrator'}
+            Login
           </button>
         )}
       </div>

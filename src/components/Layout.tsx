@@ -64,7 +64,7 @@ function SidebarLink({
 }
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { user, isAdmin, openAuthModal, logout, needsAdminSetup } = useAuth();
+  const { user, isAdmin, openAuthModal, logout } = useAuth();
   const { settings, categories, latestAnnouncements } = usePortal();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
@@ -422,11 +422,11 @@ export function Layout({ children }: { children: ReactNode }) {
               ) : (
                 <button
                   type="button"
-                  onClick={() => openAuthModal(needsAdminSetup ? 'setup' : 'login')}
+                  onClick={() => openAuthModal('login')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#0E5CAD] hover:bg-[#0B4B8E] text-white text-xs sm:text-sm font-semibold px-3.5 py-2 transition-colors whitespace-nowrap shrink-0"
                 >
                   <LogIn className="h-4 w-4" />
-                  <span>{needsAdminSetup ? 'Setup / Masuk' : 'Masuk'}</span>
+                  <span>Login</span>
                 </button>
               )}
             </div>
