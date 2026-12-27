@@ -263,22 +263,49 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
+function cleanEnvValue(raw) {
+  if (!raw) return "";
+  return raw.replace(/^\uFEFF/, "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+}
 var STORE_DIR = path.dirname(fileURLToPath(import.meta.url));
-for (const envPath of [path.resolve(STORE_DIR, ".env"), path.resolve(STORE_DIR, "..", ".env")]) {
-  if (fs.existsSync(envPath)) {
+var ENV_CANDIDATES = Array.from(
+  /* @__PURE__ */ new Set([
+    path.resolve(process.cwd(), ".env"),
+    path.resolve(STORE_DIR, ".env"),
+    path.resolve(STORE_DIR, "..", ".env"),
+    path.resolve(process.cwd(), "..", ".env"),
+    path.resolve(STORE_DIR, "..", "..", ".env")
+  ])
+);
+for (const envPath of ENV_CANDIDATES) {
+  if (!fs.existsSync(envPath)) continue;
+  try {
+    const parsed = dotenv.parse(fs.readFileSync(envPath, "utf8"));
+    for (const [rawKey, rawVal] of Object.entries(parsed)) {
+      const key = rawKey.replace(/^\uFEFF/, "").trim();
+      if (!key) continue;
+      if (!cleanEnvValue(process.env[key]) && cleanEnvValue(rawVal)) {
+        process.env[key] = cleanEnvValue(rawVal);
+      }
+    }
+  } catch {
     dotenv.config({ path: envPath, override: false });
   }
 }
 var DATA_DIR = fs.existsSync(path.resolve(process.cwd(), "data")) ? path.resolve(process.cwd(), "data") : path.resolve(STORE_DIR, "data");
 var STORE_FILE = path.join(DATA_DIR, "dermaga-store.json");
-function cleanEnvValue(raw) {
-  if (!raw) return "";
-  return raw.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
-}
 function readFirstEnv(keys) {
   for (const k of keys) {
     const val = cleanEnvValue(process.env[k]);
     if (val) return { value: val, matchedKey: k };
+  }
+  const normalizedTargets = new Set(keys.map((k) => k.toUpperCase()));
+  for (const [envKey, envVal] of Object.entries(process.env)) {
+    const cleanedKey = envKey.replace(/^\uFEFF/, "").trim().toUpperCase();
+    if (normalizedTargets.has(cleanedKey)) {
+      const val = cleanEnvValue(envVal);
+      if (val) return { value: val, matchedKey: envKey.trim() };
+    }
   }
   return { value: "", matchedKey: null };
 }
@@ -308,7 +335,16 @@ var SERVICE_ENV_ALIASES = [
 var urlResolved = readFirstEnv(URL_ENV_ALIASES);
 var anonResolved = readFirstEnv(ANON_ENV_ALIASES);
 var serviceResolved = readFirstEnv(SERVICE_ENV_ALIASES);
-var SUPABASE_URL = urlResolved.value.replace(/\/+$/, "");
+function normalizeSupabaseUrl(raw) {
+  const trimmed = raw.replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+var SUPABASE_URL = normalizeSupabaseUrl(urlResolved.value);
 var SUPABASE_ANON_KEY = anonResolved.value;
 var SUPABASE_SERVICE_ROLE_KEY = serviceResolved.value;
 function isValidHttpUrl(raw) {
@@ -335,6 +371,13 @@ if (isSupabaseConfigured) {
 }
 function getDetectedSupabaseEnvNames() {
   return Object.keys(process.env).filter((k) => /SUPA|SERVICE_ROLE|ANON_KEY|PUBLISHABLE/i.test(k) && Boolean(cleanEnvValue(process.env[k]))).sort();
+}
+function detectKeyFormat(key) {
+  if (!key) return "missing";
+  if (key.startsWith("sb_secret_")) return "sb_secret";
+  if (key.startsWith("sb_publishable_")) return "sb_publishable";
+  if (key.startsWith("eyJ")) return "jwt";
+  return "other";
 }
 function nowIso() {
   return (/* @__PURE__ */ new Date()).toISOString();
@@ -1161,11 +1204,25 @@ function enrichApplications(applications, categories, subcategories, accessLogs)
 async function getAuthStatus() {
   const envPasscode = process.env["ADMIN_PASSCODE"]?.trim();
   const envEmail = process.env["ADMIN_EMAIL"]?.trim() || null;
+  const supabaseCheck = {
+    hasUrl: Boolean(SUPABASE_URL),
+    urlValid: SUPABASE_URL_VALID,
+    hasAnonKey: Boolean(SUPABASE_ANON_KEY),
+    hasServiceRoleKey: Boolean(SUPABASE_SERVICE_ROLE_KEY),
+    serviceKeyFormat: detectKeyFormat(SUPABASE_SERVICE_ROLE_KEY),
+    matchedKeys: {
+      url: urlResolved.matchedKey,
+      anon: anonResolved.matchedKey,
+      service: serviceResolved.matchedKey
+    },
+    detectedSupabaseEnvNames: getDetectedSupabaseEnvNames()
+  };
   if (supabaseAdmin) {
     return {
       needsAdminSetup: false,
       supabaseMode: true,
-      envAdminEmail: envEmail
+      envAdminEmail: envEmail,
+      supabaseCheck
     };
   }
   const store = ensureLoaded();
@@ -1174,7 +1231,8 @@ async function getAuthStatus() {
   return {
     needsAdminSetup,
     supabaseMode: false,
-    envAdminEmail: envEmail
+    envAdminEmail: envEmail,
+    supabaseCheck
   };
 }
 async function getProfileById(id) {

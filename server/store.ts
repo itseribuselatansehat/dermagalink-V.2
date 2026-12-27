@@ -22,10 +22,39 @@ import type {
 } from './types.ts';
 import { sanitizeProfile, slugify } from './security.ts';
 
+function cleanEnvValue(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/^\uFEFF/, '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^(['"])(.*)\1$/, '$2')
+    .trim();
+}
+
 const STORE_DIR = path.dirname(fileURLToPath(import.meta.url));
-// Ensure .env placed beside server.js (Hostinger Passenger/Node) or repo root is loaded even when cwd differs.
-for (const envPath of [path.resolve(STORE_DIR, '.env'), path.resolve(STORE_DIR, '..', '.env')]) {
-  if (fs.existsSync(envPath)) {
+// Ensure .env placed beside server.js (Hostinger Passenger/Node) or parent/cwd dirs is loaded even when cwd differs.
+const ENV_CANDIDATES = Array.from(
+  new Set([
+    path.resolve(process.cwd(), '.env'),
+    path.resolve(STORE_DIR, '.env'),
+    path.resolve(STORE_DIR, '..', '.env'),
+    path.resolve(process.cwd(), '..', '.env'),
+    path.resolve(STORE_DIR, '..', '..', '.env'),
+  ]),
+);
+for (const envPath of ENV_CANDIDATES) {
+  if (!fs.existsSync(envPath)) continue;
+  try {
+    const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf8'));
+    for (const [rawKey, rawVal] of Object.entries(parsed)) {
+      const key = rawKey.replace(/^\uFEFF/, '').trim();
+      if (!key) continue;
+      if (!cleanEnvValue(process.env[key]) && cleanEnvValue(rawVal)) {
+        process.env[key] = cleanEnvValue(rawVal);
+      }
+    }
+  } catch {
     dotenv.config({ path: envPath, override: false });
   }
 }
@@ -35,15 +64,19 @@ const DATA_DIR = fs.existsSync(path.resolve(process.cwd(), 'data'))
   : path.resolve(STORE_DIR, 'data');
 const STORE_FILE = path.join(DATA_DIR, 'dermaga-store.json');
 
-function cleanEnvValue(raw: string | undefined): string {
-  if (!raw) return '';
-  return raw.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
-}
-
 function readFirstEnv(keys: string[]): { value: string; matchedKey: string | null } {
   for (const k of keys) {
     const val = cleanEnvValue(process.env[k]);
     if (val) return { value: val, matchedKey: k };
+  }
+  // Fallback: match case-insensitively or with accidental whitespace around key name
+  const normalizedTargets = new Set(keys.map((k) => k.toUpperCase()));
+  for (const [envKey, envVal] of Object.entries(process.env)) {
+    const cleanedKey = envKey.replace(/^\uFEFF/, '').trim().toUpperCase();
+    if (normalizedTargets.has(cleanedKey)) {
+      const val = cleanEnvValue(envVal);
+      if (val) return { value: val, matchedKey: envKey.trim() };
+    }
   }
   return { value: '', matchedKey: null };
 }
@@ -76,7 +109,17 @@ const urlResolved = readFirstEnv(URL_ENV_ALIASES);
 const anonResolved = readFirstEnv(ANON_ENV_ALIASES);
 const serviceResolved = readFirstEnv(SERVICE_ENV_ALIASES);
 
-const SUPABASE_URL = urlResolved.value.replace(/\/+$/, '');
+function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = raw.replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(urlResolved.value);
 const SUPABASE_ANON_KEY = anonResolved.value;
 const SUPABASE_SERVICE_ROLE_KEY = serviceResolved.value;
 
@@ -109,6 +152,14 @@ function getDetectedSupabaseEnvNames(): string[] {
   return Object.keys(process.env)
     .filter((k) => /SUPA|SERVICE_ROLE|ANON_KEY|PUBLISHABLE/i.test(k) && Boolean(cleanEnvValue(process.env[k])))
     .sort();
+}
+
+function detectKeyFormat(key: string): 'sb_secret' | 'sb_publishable' | 'jwt' | 'other' | 'missing' {
+  if (!key) return 'missing';
+  if (key.startsWith('sb_secret_')) return 'sb_secret';
+  if (key.startsWith('sb_publishable_')) return 'sb_publishable';
+  if (key.startsWith('eyJ')) return 'jwt';
+  return 'other';
 }
 
 function nowIso(): string {
@@ -980,15 +1031,38 @@ export async function getAuthStatus(): Promise<{
   needsAdminSetup: boolean;
   supabaseMode: boolean;
   envAdminEmail: string | null;
+  supabaseCheck: {
+    hasUrl: boolean;
+    urlValid: boolean;
+    hasAnonKey: boolean;
+    hasServiceRoleKey: boolean;
+    serviceKeyFormat: 'sb_secret' | 'sb_publishable' | 'jwt' | 'other' | 'missing';
+    matchedKeys: { url: string | null; anon: string | null; service: string | null };
+    detectedSupabaseEnvNames: string[];
+  };
 }> {
   const envPasscode = process.env['ADMIN_PASSCODE']?.trim();
   const envEmail = process.env['ADMIN_EMAIL']?.trim() || null;
+  const supabaseCheck = {
+    hasUrl: Boolean(SUPABASE_URL),
+    urlValid: SUPABASE_URL_VALID,
+    hasAnonKey: Boolean(SUPABASE_ANON_KEY),
+    hasServiceRoleKey: Boolean(SUPABASE_SERVICE_ROLE_KEY),
+    serviceKeyFormat: detectKeyFormat(SUPABASE_SERVICE_ROLE_KEY),
+    matchedKeys: {
+      url: urlResolved.matchedKey,
+      anon: anonResolved.matchedKey,
+      service: serviceResolved.matchedKey,
+    },
+    detectedSupabaseEnvNames: getDetectedSupabaseEnvNames(),
+  };
 
   if (supabaseAdmin) {
     return {
       needsAdminSetup: false,
       supabaseMode: true,
       envAdminEmail: envEmail,
+      supabaseCheck,
     };
   }
 
@@ -999,6 +1073,7 @@ export async function getAuthStatus(): Promise<{
     needsAdminSetup,
     supabaseMode: false,
     envAdminEmail: envEmail,
+    supabaseCheck,
   };
 }
 
