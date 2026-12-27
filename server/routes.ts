@@ -155,7 +155,18 @@ apiRouter.post('/auth/login', async (req, res) => {
 
     // 3. Local hashed credential store mode
     const record = await getProfileWithHashByEmail(email);
-    if (!record || !verifyPassword(password, record.password_hash)) {
+    if (!record) {
+      const status = await getAuthStatus();
+      if (status.needsAdminSetup) {
+        res.status(503).json({
+          error: 'Server ini belum terhubung ke database Supabase (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum terbaca). Periksa Environment Variables di Hostinger lalu Restart server.',
+        });
+        return;
+      }
+      res.status(401).json({ error: 'Email atau kata sandi salah.' });
+      return;
+    }
+    if (!verifyPassword(password, record.password_hash)) {
       res.status(401).json({ error: 'Email atau kata sandi salah.' });
       return;
     }

@@ -1134,10 +1134,21 @@ export async function verifySupabasePasswordLogin(
   });
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
   if (error) {
-    if (/email not confirmed/i.test(error.message)) {
+    const msg = error.message || '';
+    const code = (error as { code?: string }).code || '';
+    if (/email not confirmed/i.test(msg)) {
       throw new Error('Email akun Supabase belum dikonfirmasi. Aktifkan konfirmasi email di menu Authentication → Users di Supabase.');
     }
-    return null;
+    if (code === 'invalid_credentials' || /invalid login credentials/i.test(msg)) {
+      return null;
+    }
+    if (/invalid api key|legacy api keys|unauthorized|forbidden/i.test(msg) || error.status === 401 || error.status === 403) {
+      throw new Error(`Kunci SUPABASE_ANON_KEY atau SUPABASE_URL di server tidak cocok dengan Supabase (${code || error.status || 'auth'}: ${msg}). Periksa kembali Environment Variables lalu Restart server.`);
+    }
+    if (/fetch failed|enotfound|econnrefused|network/i.test(msg)) {
+      throw new Error(`Server tidak dapat terhubung ke SUPABASE_URL (${msg}). Pastikan URL proyek Supabase benar tanpa typo.`);
+    }
+    throw new Error(`Autentikasi Supabase gagal (${code || error.status || 'auth'}: ${msg}).`);
   }
   if (!data.user) return null;
 

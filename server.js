@@ -1279,10 +1279,21 @@ async function verifySupabasePasswordLogin(email, password) {
   });
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
   if (error) {
-    if (/email not confirmed/i.test(error.message)) {
+    const msg = error.message || "";
+    const code = error.code || "";
+    if (/email not confirmed/i.test(msg)) {
       throw new Error("Email akun Supabase belum dikonfirmasi. Aktifkan konfirmasi email di menu Authentication \u2192 Users di Supabase.");
     }
-    return null;
+    if (code === "invalid_credentials" || /invalid login credentials/i.test(msg)) {
+      return null;
+    }
+    if (/invalid api key|legacy api keys|unauthorized|forbidden/i.test(msg) || error.status === 401 || error.status === 403) {
+      throw new Error(`Kunci SUPABASE_ANON_KEY atau SUPABASE_URL di server tidak cocok dengan Supabase (${code || error.status || "auth"}: ${msg}). Periksa kembali Environment Variables lalu Restart server.`);
+    }
+    if (/fetch failed|enotfound|econnrefused|network/i.test(msg)) {
+      throw new Error(`Server tidak dapat terhubung ke SUPABASE_URL (${msg}). Pastikan URL proyek Supabase benar tanpa typo.`);
+    }
+    throw new Error(`Autentikasi Supabase gagal (${code || error.status || "auth"}: ${msg}).`);
   }
   if (!data.user) return null;
   const { data: profile, error: profileErr } = await supabaseAdmin.from("profiles").select("id, full_name, email, role, unit, avatar_url, created_at").eq("id", data.user.id).maybeSingle();
@@ -2465,7 +2476,18 @@ apiRouter.post("/auth/login", async (req, res) => {
       return;
     }
     const record = await getProfileWithHashByEmail(email);
-    if (!record || !verifyPassword(password, record.password_hash)) {
+    if (!record) {
+      const status = await getAuthStatus();
+      if (status.needsAdminSetup) {
+        res.status(503).json({
+          error: "Server ini belum terhubung ke database Supabase (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY belum terbaca). Periksa Environment Variables di Hostinger lalu Restart server."
+        });
+        return;
+      }
+      res.status(401).json({ error: "Email atau kata sandi salah." });
+      return;
+    }
+    if (!verifyPassword(password, record.password_hash)) {
       res.status(401).json({ error: "Email atau kata sandi salah." });
       return;
     }
