@@ -136,13 +136,36 @@ function isValidHttpUrl(raw: string): boolean {
 const SUPABASE_URL_VALID = isValidHttpUrl(SUPABASE_URL);
 export const isSupabaseConfigured = Boolean(SUPABASE_URL_VALID && SUPABASE_SERVICE_ROLE_KEY);
 
+class NoopWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  readyState = 3;
+  constructor() {
+    // Realtime is not used by the Express REST/Auth backend; prevents crash on Node.js 20.
+  }
+  send() {}
+  close() {}
+  addEventListener() {}
+  removeEventListener() {}
+}
+
+function createSupabaseServerClient(url: string, key: string): SupabaseClient {
+  const hasNativeWs = typeof globalThis.WebSocket === 'function';
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...(hasNativeWs
+      ? {}
+      : { realtime: { transport: NoopWebSocket as unknown as typeof WebSocket } }),
+  });
+}
+
 let supabaseAdmin: SupabaseClient | null = null;
 let supabaseInitError: string | null = null;
 if (isSupabaseConfigured) {
   try {
-    supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    supabaseAdmin = createSupabaseServerClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   } catch (err) {
     supabaseInitError = err instanceof Error ? err.message : String(err);
     console.error('Gagal menginisialisasi klien Supabase:', supabaseInitError);
@@ -1233,9 +1256,7 @@ export async function verifySupabasePasswordLogin(
     );
   }
   const anonKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
-  const authClient = createClient(SUPABASE_URL, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const authClient = createSupabaseServerClient(SUPABASE_URL, anonKey);
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
   if (error) {
     const msg = error.message || '';

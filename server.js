@@ -358,13 +358,43 @@ function isValidHttpUrl(raw) {
 }
 var SUPABASE_URL_VALID = isValidHttpUrl(SUPABASE_URL);
 var isSupabaseConfigured = Boolean(SUPABASE_URL_VALID && SUPABASE_SERVICE_ROLE_KEY);
+var NoopWebSocket = class {
+  constructor() {
+    this.readyState = 3;
+  }
+  static {
+    this.CONNECTING = 0;
+  }
+  static {
+    this.OPEN = 1;
+  }
+  static {
+    this.CLOSING = 2;
+  }
+  static {
+    this.CLOSED = 3;
+  }
+  send() {
+  }
+  close() {
+  }
+  addEventListener() {
+  }
+  removeEventListener() {
+  }
+};
+function createSupabaseServerClient(url, key) {
+  const hasNativeWs = typeof globalThis.WebSocket === "function";
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...hasNativeWs ? {} : { realtime: { transport: NoopWebSocket } }
+  });
+}
 var supabaseAdmin = null;
 var supabaseInitError = null;
 if (isSupabaseConfigured) {
   try {
-    supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
+    supabaseAdmin = createSupabaseServerClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
   } catch (err) {
     supabaseInitError = err instanceof Error ? err.message : String(err);
     console.error("Gagal menginisialisasi klien Supabase:", supabaseInitError);
@@ -1354,9 +1384,7 @@ async function verifySupabasePasswordLogin(email, password) {
     );
   }
   const anonKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
-  const authClient = createClient(SUPABASE_URL, anonKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
+  const authClient = createSupabaseServerClient(SUPABASE_URL, anonKey);
   const { data, error } = await authClient.auth.signInWithPassword({ email, password });
   if (error) {
     const msg = error.message || "";
