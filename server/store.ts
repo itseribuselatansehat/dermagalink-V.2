@@ -119,9 +119,9 @@ function normalizeSupabaseUrl(raw: string): string {
   return trimmed;
 }
 
-const SUPABASE_URL = normalizeSupabaseUrl(urlResolved.value);
-const SUPABASE_ANON_KEY = anonResolved.value;
-const SUPABASE_SERVICE_ROLE_KEY = serviceResolved.value;
+const SUPABASE_URL = normalizeSupabaseUrl(urlResolved.value).replace(/\s+/g, '');
+const SUPABASE_ANON_KEY = anonResolved.value.replace(/\s+/g, '');
+const SUPABASE_SERVICE_ROLE_KEY = serviceResolved.value.replace(/\s+/g, '');
 
 function isValidHttpUrl(raw: string): boolean {
   if (!raw) return false;
@@ -137,13 +137,15 @@ const SUPABASE_URL_VALID = isValidHttpUrl(SUPABASE_URL);
 export const isSupabaseConfigured = Boolean(SUPABASE_URL_VALID && SUPABASE_SERVICE_ROLE_KEY);
 
 let supabaseAdmin: SupabaseClient | null = null;
+let supabaseInitError: string | null = null;
 if (isSupabaseConfigured) {
   try {
     supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   } catch (err) {
-    console.error('Gagal menginisialisasi klien Supabase:', err instanceof Error ? err.message : err);
+    supabaseInitError = err instanceof Error ? err.message : String(err);
+    console.error('Gagal menginisialisasi klien Supabase:', supabaseInitError);
     supabaseAdmin = null;
   }
 }
@@ -160,6 +162,19 @@ function detectKeyFormat(key: string): 'sb_secret' | 'sb_publishable' | 'jwt' | 
   if (key.startsWith('sb_publishable_')) return 'sb_publishable';
   if (key.startsWith('eyJ')) return 'jwt';
   return 'other';
+}
+
+function detectJwtRoleClaim(key: string): string | null {
+  if (!key.startsWith('eyJ')) return null;
+  try {
+    const parts = key.split('.');
+    if (parts.length < 2) return null;
+    const decoded = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const parsed = JSON.parse(decoded) as { role?: unknown };
+    return typeof parsed.role === 'string' ? parsed.role : null;
+  } catch {
+    return null;
+  }
 }
 
 function nowIso(): string {
@@ -1032,11 +1047,15 @@ export async function getAuthStatus(): Promise<{
   supabaseMode: boolean;
   envAdminEmail: string | null;
   supabaseCheck: {
+    configured: boolean;
     hasUrl: boolean;
     urlValid: boolean;
     hasAnonKey: boolean;
     hasServiceRoleKey: boolean;
     serviceKeyFormat: 'sb_secret' | 'sb_publishable' | 'jwt' | 'other' | 'missing';
+    serviceKeyJwtRole: string | null;
+    initError: string | null;
+    nodeVersion: string;
     matchedKeys: { url: string | null; anon: string | null; service: string | null };
     detectedSupabaseEnvNames: string[];
   };
@@ -1044,11 +1063,15 @@ export async function getAuthStatus(): Promise<{
   const envPasscode = process.env['ADMIN_PASSCODE']?.trim();
   const envEmail = process.env['ADMIN_EMAIL']?.trim() || null;
   const supabaseCheck = {
+    configured: isSupabaseConfigured,
     hasUrl: Boolean(SUPABASE_URL),
     urlValid: SUPABASE_URL_VALID,
     hasAnonKey: Boolean(SUPABASE_ANON_KEY),
     hasServiceRoleKey: Boolean(SUPABASE_SERVICE_ROLE_KEY),
     serviceKeyFormat: detectKeyFormat(SUPABASE_SERVICE_ROLE_KEY),
+    serviceKeyJwtRole: detectJwtRoleClaim(SUPABASE_SERVICE_ROLE_KEY),
+    initError: supabaseInitError,
+    nodeVersion: process.version,
     matchedKeys: {
       url: urlResolved.matchedKey,
       anon: anonResolved.matchedKey,
@@ -1202,7 +1225,13 @@ export async function verifySupabasePasswordLogin(
   email: string,
   password: string,
 ): Promise<PublicProfile | null> {
-  if (!supabaseAdmin) return null;
+  if (!supabaseAdmin) {
+    throw new Error(
+      supabaseInitError
+        ? `Gagal menginisialisasi koneksi Supabase di server: ${supabaseInitError}`
+        : 'Klien Supabase belum aktif di server.',
+    );
+  }
   const anonKey = SUPABASE_ANON_KEY || SUPABASE_SERVICE_ROLE_KEY;
   const authClient = createClient(SUPABASE_URL, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
