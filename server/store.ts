@@ -1094,6 +1094,35 @@ export async function claimInitialSuperAdmin(input: {
   return sanitizeProfile(record);
 }
 
+function mapSupabaseProfileError(err: { code?: string; message?: string } | null | undefined, fallback: string): string {
+  const code = err?.code || '';
+  const msg = err?.message || '';
+  const detail = [code, msg].filter(Boolean).join(': ');
+  if (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    /relation .*profiles.* does not exist/i.test(msg) ||
+    /could not find the table .*profiles/i.test(msg)
+  ) {
+    return 'Tabel public.profiles belum ada di Supabase. Buka SQL Editor di Supabase lalu jalankan isi file supabase/schema.sql terlebih dahulu.';
+  }
+  if (code === '42703' || /column .* does not exist/i.test(msg)) {
+    return `Struktur kolom tabel public.profiles belum lengkap (${detail}). Jalankan ulang isi supabase/schema.sql di SQL Editor Supabase.`;
+  }
+  if (
+    code === '42501' ||
+    /row-level security/i.test(msg) ||
+    /permission denied/i.test(msg) ||
+    /invalid api key/i.test(msg)
+  ) {
+    return `Kunci SUPABASE_SERVICE_ROLE_KEY tidak memiliki izin penuh ke tabel public.profiles (${detail}). Pastikan di Hostinger Anda mengisi Secret key (sb_secret_...) atau service_role key, bukan anon/publishable key.`;
+  }
+  if (code === '23505' || /duplicate key/i.test(msg)) {
+    return 'Email ini sudah ada di tabel public.profiles tetapi dengan ID berbeda. Jalankan SQL sinkronisasi Super Admin di SQL Editor Supabase.';
+  }
+  return detail ? `${fallback} (${detail})` : fallback;
+}
+
 export async function verifySupabasePasswordLogin(
   email: string,
   password: string,
@@ -1118,8 +1147,13 @@ export async function verifySupabasePasswordLogin(
     .eq('id', data.user.id)
     .maybeSingle();
 
-  if (profileErr && /relation .*profiles.* does not exist/i.test(profileErr.message)) {
-    throw new Error('Tabel public.profiles belum dibuat di Supabase. Jalankan skrip supabase/schema.sql di SQL Editor Supabase terlebih dahulu.');
+  if (profileErr) {
+    throw new Error(
+      mapSupabaseProfileError(
+        profileErr,
+        'Login Supabase berhasil, namun profil belum dapat dimuat dari tabel public.profiles.',
+      ),
+    );
   }
   if (profile) return profile as PublicProfile;
 
@@ -1137,7 +1171,12 @@ export async function verifySupabasePasswordLogin(
     .select('id, full_name, email, role, unit, avatar_url, created_at')
     .maybeSingle();
   if (createErr || !created) {
-    throw new Error('Login Supabase berhasil, namun profil belum dapat dimuat dari tabel public.profiles.');
+    throw new Error(
+      mapSupabaseProfileError(
+        createErr,
+        'Login Supabase berhasil, namun profil belum dapat dibuat di tabel public.profiles.',
+      ),
+    );
   }
   return created as PublicProfile;
 }
